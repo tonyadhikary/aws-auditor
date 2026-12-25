@@ -1,34 +1,32 @@
 """The `auditor` command."""
 
 import argparse
-import json
 import sys
 from datetime import datetime
 
 import boto3
-from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from auditor.action_log import ActionLog
+from auditor import approvals, dashboard_server
 from auditor.errors import short_reason
 from auditor.fixes import FIXES, can_fix
-from auditor.models import SEVERITY_ORDER, Finding, ScanResult, Settings
+from auditor.models import SEVERITY_ORDER, WASTE_CHECKS, Finding, ScanResult, Settings
 from auditor.scanner import scan
-from auditor.store import SOLVED, FindingStore
+from auditor.store import SOLVED
 
 DEFAULT_REGIONS = ["us-east-1", "ap-south-1"]
-# These match the names in the Terraform folder.
-TABLE_NAME = "aws-auditor-findings"
-ACTIONS_TABLE_NAME = "aws-auditor-actions"
-FIXER_NAME = "aws-auditor-fixer"
-HOME_REGION = "us-east-1"
-WASTE_CHECKS = {"unattached-disk", "idle-server"}
 
 
 def main(argv: list[str] | None = None) -> int:
     """Returns 0 when the command finished, or 2 when any part of it could not."""
     options = _parse_options(argv)
-    commands = {"scan": _scan, "list": _list, "approve": _approve, "history": _history}
+    commands = {
+        "scan": _scan,
+        "list": _list,
+        "approve": _approve,
+        "history": _history,
+        "dashboard": lambda options: dashboard_server.run(options.port),
+    }
     return commands[options.command](options)
 
 
@@ -47,7 +45,7 @@ def _scan(options: argparse.Namespace) -> int:
 
 
 def _list(options: argparse.Namespace) -> int:
-    store = FindingStore(_table(TABLE_NAME))
+    store = approvals.saved_findings()
     try:
         items = store.findings()
         last_scan = store.last_scan()
@@ -73,8 +71,7 @@ def _list(options: argparse.Namespace) -> int:
 
 def _approve(options: argparse.Namespace) -> int:
     try:
-        item = FindingStore(_table(TABLE_NAME)).get(options.finding_id)
-        identity = boto3.client("sts", region_name=HOME_REGION).get_caller_identity()
+        item = approvals.saved_findings().get(options.finding_id)
     except (ClientError, BotoCoreError) as error:
         print(f"Could not read the saved finding: {short_reason(error)}", file=sys.stderr)
         return 2
@@ -92,29 +89,17 @@ def _approve(options: argparse.Namespace) -> int:
         return 2
 
     print("Working. This can take up to five minutes...")
-    request = {
-        "finding_id": options.finding_id,
-        "approved_by": identity["Arn"].split(":", 5)[-1],
-    }
-    # Never repeat the request by itself, and wait longer than the fixer can run.
-    config = Config(read_timeout=330, retries={"total_max_attempts": 1})
-    fixer = boto3.client("lambda", region_name=HOME_REGION, config=config)
     try:
-        reply = fixer.invoke(FunctionName=FIXER_NAME, Payload=json.dumps(request))
-    except ClientError as error:
-        print(f"Could not start the fix: {short_reason(error)}", file=sys.stderr)
+        result = approvals.request_fix(options.finding_id)
+    except approvals.NotStarted as error:
+        print(f"Could not start the fix: {error}", file=sys.stderr)
         return 2
-    except BotoCoreError as error:
+    except approvals.LostContact as error:
         print(
-            f"Lost contact ({short_reason(error)}), so the fix may still have run. "
-            "See: auditor history",
+            f"Lost contact ({error}), so the fix may still have run. See: auditor history",
             file=sys.stderr,
         )
         return 2
-    if "FunctionError" in reply:
-        print("The fixer crashed part way. See: auditor history", file=sys.stderr)
-        return 2
-    result = json.loads(reply["Payload"].read())
     print(f"{result['status']}: {result['message']}")
     return 0 if result["status"] in SOLVED else 2
 
@@ -128,7 +113,7 @@ def _confirmed() -> bool:
 
 def _history(options: argparse.Namespace) -> int:
     try:
-        entries = ActionLog(_table(ACTIONS_TABLE_NAME)).entries()
+        entries = approvals.action_log().entries()
     except (ClientError, BotoCoreError) as error:
         print(f"Could not read the action log: {short_reason(error)}", file=sys.stderr)
         return 2
@@ -141,10 +126,6 @@ def _history(options: argparse.Namespace) -> int:
             print(f"        To undo: {entry['undo']}")
         print(f"        Approved by {entry['approved_by']}\n")
     return 0
-
-
-def _table(name: str):
-    return boto3.resource("dynamodb", region_name=HOME_REGION).Table(name)
 
 
 def _readable(time: str) -> str:
@@ -180,6 +161,8 @@ def _parse_options(argv: list[str] | None) -> argparse.Namespace:
     approve_command = commands.add_parser("approve", help="fix one finding, after you confirm")
     approve_command.add_argument("finding_id", help="the ID shown by: auditor list")
     commands.add_parser("history", help="show every approved fix and what happened")
+    dashboard_command = commands.add_parser("dashboard", help="open the dashboard in a browser")
+    dashboard_command.add_argument("--port", type=int, default=8765)
     return parser.parse_args(argv)
 
 

@@ -10,6 +10,8 @@ import boto3
 GLOBAL_CLIENT_REGION = "us-east-1"
 
 SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+# The checks whose findings cost money.
+WASTE_CHECKS = {"unattached-disk", "idle-server"}
 
 
 @dataclass(frozen=True)
