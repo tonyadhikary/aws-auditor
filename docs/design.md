@@ -57,7 +57,7 @@ Fixer Lambda (two narrow fixes only)
 | Open SSH | Inbound rule covers TCP 22 from `0.0.0.0/0` or `::/0` | High | Remove the rule, only if it covers port 22 alone |
 | Public S3 bucket | Policy or ACL is public after Block Public Access is considered | High | Report only |
 | Idle EC2 | Running 7+ days, with average CPU under 5% and low network use | Medium | Report only |
-| Old access key | Active IAM key older than 90 days | Medium | Report only |
+| Old access key | Active IAM key older than 90 days | Medium (High after 365 days) | Report only |
 | Missing tags | EC2, EBS or S3 resource lacks `Project` or `Owner` | Low | Report only |
 
 - Thresholds, required tags and regions are configuration. Default regions: `us-east-1`, `ap-south-1`.

@@ -29,6 +29,16 @@ def test_reports_an_old_active_key(iam, make_context):
     assert findings[0].fix is None
 
 
+@pytest.mark.parametrize(("days", "severity"), [(365.5, "MEDIUM"), (366.5, "HIGH")])
+def test_a_key_over_a_year_old_is_high(iam, make_context, days, severity):
+    iam.create_user(UserName="bob")
+    iam.create_access_key(UserName="bob")
+
+    findings = find_old_access_keys(make_context(now=in_days(days)))
+
+    assert [finding.severity for finding in findings] == [severity]
+
+
 def test_ignores_a_new_key(iam, make_context):
     iam.create_user(UserName="bob")
     iam.create_access_key(UserName="bob")

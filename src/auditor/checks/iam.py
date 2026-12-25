@@ -4,6 +4,8 @@ from datetime import timedelta
 
 from auditor.models import GLOBAL_CLIENT_REGION, Finding, ScanContext
 
+HIGH_SEVERITY_AGE_DAYS = 365
+
 
 def find_old_access_keys(context: ScanContext) -> list[Finding]:
     iam = context.session.client("iam", region_name=GLOBAL_CLIENT_REGION)
@@ -18,10 +20,14 @@ def find_old_access_keys(context: ScanContext) -> list[Finding]:
                     if key["Status"] != "Active" or key["CreateDate"] > created_before:
                         continue
                     age = (context.now - key["CreateDate"]).days
+                    if age > HIGH_SEVERITY_AGE_DAYS:
+                        severity = "HIGH"
+                    else:
+                        severity = "MEDIUM"
                     findings.append(
                         Finding(
                             check="old-access-key",
-                            severity="MEDIUM",
+                            severity=severity,
                             account_id=context.account_id,
                             region=context.region,
                             # The last four characters are enough to tell a user's two keys apart.
