@@ -1,7 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
-import boto3
 import pytest
 
 from auditor.models import CheckFailure, Finding, ScanResult
@@ -25,13 +24,8 @@ DISK_CHECK = {("unattached-disk", "us-east-1")}
 
 
 @pytest.fixture
-def table():
-    return boto3.resource("dynamodb").create_table(
-        TableName="findings",
-        KeySchema=[{"AttributeName": "id", "KeyType": "HASH"}],
-        AttributeDefinitions=[{"AttributeName": "id", "AttributeType": "S"}],
-        BillingMode="PAY_PER_REQUEST",
-    )
+def table(make_table):
+    return make_table("findings", "id")
 
 
 @pytest.fixture
@@ -156,3 +150,61 @@ def set_status(table, value):
         ExpressionAttributeNames={"#s": "status"},
         ExpressionAttributeValues={":s": value},
     )
+
+
+def test_a_scan_that_began_before_the_fix_does_not_reopen_it(store, table):
+    store.save(found(DISK), DAY_1)
+    store.mark_alerted([DISK])
+    store.claim(DISK.finding_id, DAY_2, lease_seconds=60)
+    store.finish(DISK.finding_id, "FIXED", DAY_2 + timedelta(minutes=5))
+
+    assert store.save(found(DISK), DAY_2 + timedelta(minutes=1)) == []
+    assert status(table) == "FIXED"
+    assert store.save(found(DISK), DAY_3) == [DISK]  # it really came back
+
+
+def test_only_one_fix_can_run_at_a_time(store, table):
+    store.save(found(DISK), DAY_1)
+
+    first = store.claim(DISK.finding_id, DAY_2, lease_seconds=60)
+    second = store.claim(DISK.finding_id, DAY_2 + timedelta(seconds=30), lease_seconds=60)
+
+    assert first["fix_id"]
+    assert second is None
+    assert status(table) == "FIXING"
+
+
+def test_a_crashed_fix_can_be_resumed_after_its_lease_ends(store):
+    store.save(found(DISK), DAY_1)
+    first = store.claim(DISK.finding_id, DAY_2, lease_seconds=60)
+    again = store.claim(DISK.finding_id, DAY_2 + timedelta(seconds=61), lease_seconds=60)
+
+    assert again["fix_id"] == first["fix_id"]  # so it finds the snapshot it already made
+
+
+def test_a_paused_fix_can_be_resumed_at_once(store):
+    store.save(found(DISK), DAY_1)
+    first = store.claim(DISK.finding_id, DAY_2, lease_seconds=60)
+    store.finish(DISK.finding_id, "FIXING", DAY_2)
+
+    assert store.claim(DISK.finding_id, DAY_2, lease_seconds=60)["fix_id"] == first["fix_id"]
+
+
+def test_a_failed_fix_starts_over(store):
+    store.save(found(DISK), DAY_1)
+    first = store.claim(DISK.finding_id, DAY_2, lease_seconds=60)
+    store.finish(DISK.finding_id, "FAILED", DAY_2)
+
+    assert store.claim(DISK.finding_id, DAY_2, lease_seconds=60)["fix_id"] != first["fix_id"]
+
+
+@pytest.mark.parametrize("solved", ["FIXED", "RESOLVED"])
+def test_a_solved_finding_cannot_be_claimed(store, solved):
+    store.save(found(DISK), DAY_1)
+    store.finish(DISK.finding_id, solved, DAY_1)
+
+    assert store.claim(DISK.finding_id, DAY_2, lease_seconds=60) is None
+
+
+def test_an_unknown_finding_cannot_be_claimed(store):
+    assert store.claim("000000000000", DAY_2, lease_seconds=60) is None

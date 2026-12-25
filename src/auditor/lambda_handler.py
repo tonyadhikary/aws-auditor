@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import boto3
 
 from auditor import discord
+from auditor.models import Settings
 from auditor.scanner import scan
 from auditor.store import FindingStore
 
@@ -18,7 +19,8 @@ def handler(event, context) -> dict:
     except Exception as error:
         # Error messages can contain account details, so send only the kind of error.
         discord.send(
-            _webhook(), f"**AWS auditor: the scan did not finish** ({type(error).__name__})"
+            discord.saved_webhook(),
+            f"**AWS auditor: the scan did not finish** ({type(error).__name__})",
         )
         raise
 
@@ -26,12 +28,13 @@ def handler(event, context) -> dict:
 def _scan_and_alert() -> dict:
     started_at = datetime.now(UTC)
     store = FindingStore(boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"]))
-    result = scan(boto3.Session(), os.environ["REGIONS"].split(","), now=started_at)
+    settings = Settings(min_disk_age_days=int(os.environ["MIN_DISK_AGE_DAYS"]))
+    result = scan(boto3.Session(), os.environ["REGIONS"].split(","), settings, now=started_at)
 
     needs_alert = store.save(result, started_at)
     message = discord.alert_message(needs_alert, result.failures)
     if message:
-        discord.send(_webhook(), message)
+        discord.send(discord.saved_webhook(), message)
         store.mark_alerted(needs_alert)
 
     summary = {
@@ -41,10 +44,3 @@ def _scan_and_alert() -> dict:
     }
     print(summary)
     return summary
-
-
-def _webhook() -> str:
-    reply = boto3.client("ssm").get_parameter(
-        Name=os.environ["WEBHOOK_PARAMETER"], WithDecryption=True
-    )
-    return reply["Parameter"]["Value"].strip()

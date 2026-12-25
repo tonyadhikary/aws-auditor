@@ -1,8 +1,11 @@
 """Writes and sends Discord alerts."""
 
 import json
+import os
 import urllib.error
 import urllib.request
+
+import boto3
 
 from auditor.models import SEVERITY_ORDER, CheckFailure, Finding
 
@@ -36,6 +39,13 @@ def alert_message(findings: list[Finding], failures: list[CheckFailure]) -> str 
         lines.append(text)
     message = "\n".join(lines)
     return f"{message}\n\n{failure_text}" if failure_text else message
+
+
+def saved_webhook() -> str:
+    reply = boto3.client("ssm").get_parameter(
+        Name=os.environ["WEBHOOK_PARAMETER"], WithDecryption=True
+    )
+    return reply["Parameter"]["Value"].strip()
 
 
 def send(webhook: str, message: str) -> None:

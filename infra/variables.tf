@@ -21,6 +21,12 @@ variable "scan_regions" {
   default     = ["us-east-1", "ap-south-1"]
 }
 
+variable "min_disk_age_days" {
+  description = "Report unattached disks at least this old. Set to 0 only while using the demo."
+  type        = number
+  default     = 7
+}
+
 variable "scan_schedule" {
   description = "When the scan runs, in India time."
   type        = string

@@ -12,9 +12,9 @@ def find_open_ssh(context: ScanContext) -> list[Finding]:
     findings = []
     for page in ec2.get_paginator("describe_security_group_rules").paginate():
         for rule in page["SecurityGroupRules"]:
-            source = rule.get("CidrIpv4") or rule.get("CidrIpv6")
-            if rule["IsEgress"] or source not in ANYONE or not _covers_ssh(rule):
+            if not is_open_ssh(rule):
                 continue
+            source = rule.get("CidrIpv4") or rule.get("CidrIpv6")
             findings.append(
                 Finding(
                     check="open-ssh",
@@ -24,10 +24,15 @@ def find_open_ssh(context: ScanContext) -> list[Finding]:
                     resource_id=f"{rule['GroupId']}/{rule['SecurityGroupRuleId']}",
                     title=f"SSH is open to everyone ({source}, {_describe_ports(rule)})",
                     # Removing a wider rule could break other services, so only report those.
-                    fix="Remove this rule for port 22" if _is_only_ssh(rule) else None,
+                    fix="Remove this rule for port 22" if is_only_ssh(rule) else None,
                 )
             )
     return findings
+
+
+def is_open_ssh(rule: dict) -> bool:
+    source = rule.get("CidrIpv4") or rule.get("CidrIpv6")
+    return not rule["IsEgress"] and source in ANYONE and _covers_ssh(rule)
 
 
 def _covers_ssh(rule: dict) -> bool:
@@ -36,7 +41,7 @@ def _covers_ssh(rule: dict) -> bool:
     return rule["IpProtocol"] == "tcp" and rule["FromPort"] <= SSH_PORT <= rule["ToPort"]
 
 
-def _is_only_ssh(rule: dict) -> bool:
+def is_only_ssh(rule: dict) -> bool:
     return rule["IpProtocol"] == "tcp" and rule["FromPort"] == rule["ToPort"] == SSH_PORT
 
 

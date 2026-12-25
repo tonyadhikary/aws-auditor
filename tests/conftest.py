@@ -4,9 +4,11 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from auditor import discord
 from auditor.models import ScanContext, Settings
 
 REGION = "us-east-1"
+WEBHOOK = "https://discord.com/api/webhooks/1/secret-token"
 
 
 @pytest.fixture(autouse=True)
@@ -40,3 +42,37 @@ def make_context():
         )
 
     return make
+
+
+@pytest.fixture
+def make_table():
+    def make(name, *keys):
+        kinds = ["HASH", "RANGE"]
+        return boto3.resource("dynamodb", region_name=REGION).create_table(
+            TableName=name,
+            KeySchema=[
+                {"AttributeName": key, "KeyType": kind}
+                for key, kind in zip(keys, kinds, strict=False)
+            ],
+            AttributeDefinitions=[{"AttributeName": key, "AttributeType": "S"} for key in keys],
+            BillingMode="PAY_PER_REQUEST",
+        )
+
+    return make
+
+
+@pytest.fixture
+def messages(monkeypatch):
+    """Collects Discord messages instead of sending them."""
+    monkeypatch.setenv("WEBHOOK_PARAMETER", "/auditor/discord-webhook")
+    boto3.client("ssm").put_parameter(
+        Name="/auditor/discord-webhook", Value=WEBHOOK, Type="SecureString"
+    )
+    sent = []
+
+    def fake_send(webhook, message):
+        assert webhook == WEBHOOK
+        sent.append(message)
+
+    monkeypatch.setattr(discord, "send", fake_send)
+    return sent

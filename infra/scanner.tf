@@ -2,6 +2,7 @@ locals {
   name              = "aws-auditor-scanner"
   webhook_parameter = "/auditor/discord-webhook"
   account_id        = data.aws_caller_identity.current.account_id
+  webhook_arn       = "arn:aws:ssm:${data.aws_region.current.region}:${local.account_id}:parameter${local.webhook_parameter}"
 }
 
 resource "aws_dynamodb_table" "findings" {
@@ -28,10 +29,11 @@ resource "aws_cloudwatch_log_group" "scanner" {
   depends_on = [aws_budgets_budget.monthly]
 }
 
-data "archive_file" "scanner" {
+# Both Lambdas use the same code, but each has its own permissions.
+data "archive_file" "code" {
   type        = "zip"
   source_dir  = "${path.module}/../src"
-  output_path = "${path.module}/build/scanner.zip"
+  output_path = "${path.module}/build/auditor.zip"
   excludes    = ["**/__pycache__/**"]
 }
 
@@ -43,8 +45,8 @@ resource "aws_lambda_function" "scanner" {
   runtime          = "python3.13"
   architectures    = ["arm64"]
   handler          = "auditor.lambda_handler.handler"
-  filename         = data.archive_file.scanner.output_path
-  source_code_hash = data.archive_file.scanner.output_base64sha256
+  filename         = data.archive_file.code.output_path
+  source_code_hash = data.archive_file.code.output_base64sha256
   memory_size      = 512
   timeout          = 300
 
@@ -53,6 +55,7 @@ resource "aws_lambda_function" "scanner" {
       TABLE_NAME        = aws_dynamodb_table.findings.name
       WEBHOOK_PARAMETER = local.webhook_parameter
       REGIONS           = join(",", var.scan_regions)
+      MIN_DISK_AGE_DAYS = var.min_disk_age_days
     }
   }
 
@@ -119,7 +122,7 @@ resource "aws_iam_role_policy" "scanner" {
         Sid      = "ReadWebhook"
         Effect   = "Allow"
         Action   = "ssm:GetParameter"
-        Resource = "arn:aws:ssm:${data.aws_region.current.region}:${local.account_id}:parameter${local.webhook_parameter}"
+        Resource = local.webhook_arn
       },
       {
         Sid      = "WriteLogs"

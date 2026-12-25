@@ -5,35 +5,13 @@ from auditor import discord, lambda_handler, scanner
 from auditor.models import CheckFailure, Finding, ScanResult
 from auditor.store import FindingStore
 
-WEBHOOK = "https://discord.com/api/webhooks/1/secret-token"
-
 
 @pytest.fixture
-def table(monkeypatch):
+def table(monkeypatch, make_table):
     monkeypatch.setenv("TABLE_NAME", "findings")
-    monkeypatch.setenv("WEBHOOK_PARAMETER", "/auditor/discord-webhook")
     monkeypatch.setenv("REGIONS", "us-east-1,ap-south-1")
-    boto3.client("ssm").put_parameter(
-        Name="/auditor/discord-webhook", Value=WEBHOOK, Type="SecureString"
-    )
-    return boto3.resource("dynamodb").create_table(
-        TableName="findings",
-        KeySchema=[{"AttributeName": "id", "KeyType": "HASH"}],
-        AttributeDefinitions=[{"AttributeName": "id", "AttributeType": "S"}],
-        BillingMode="PAY_PER_REQUEST",
-    )
-
-
-@pytest.fixture
-def messages(monkeypatch):
-    sent = []
-
-    def fake_send(webhook, message):
-        assert webhook == WEBHOOK
-        sent.append(message)
-
-    monkeypatch.setattr(discord, "send", fake_send)
-    return sent
+    monkeypatch.setenv("MIN_DISK_AGE_DAYS", "7")
+    return make_table("findings", "id")
 
 
 def test_scans_saves_and_alerts_once(ec2, table, messages):
@@ -125,3 +103,16 @@ def test_every_finding_uses_its_checks_name(ec2, table, messages):
     assert checks == {"unattached-disk", "missing-tags", "old-access-key", "public-bucket"}
     for finding in result.findings:
         assert (finding.check, finding.scope) in result.completed
+
+
+def test_disk_age_limit_comes_from_the_deployment(ec2, table, messages, monkeypatch):
+    ec2.create_volume(AvailabilityZone="us-east-1a", Size=1)
+
+    lambda_handler.handler({}, None)
+    checks = {item["check"] for item in FindingStore(table).findings()}
+    assert "unattached-disk" not in checks
+
+    monkeypatch.setenv("MIN_DISK_AGE_DAYS", "0")
+    lambda_handler.handler({}, None)
+    checks = {item["check"] for item in FindingStore(table).findings()}
+    assert "unattached-disk" in checks

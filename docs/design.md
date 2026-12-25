@@ -111,7 +111,10 @@ or local only (nothing a recruiter can open).
 5. A disk is deleted only after its snapshot completes. If that outlasts the Lambda, the finding stays
    `FIXING` and approving again resumes it.
 6. The removed security group rule is saved in the log so it can be restored.
-7. The fixer can add log entries but cannot edit or delete them.
+7. The fixer can add log entries but has no permission to update or delete them. AWS uses the same permission
+   for adding an entry and replacing one, so the code also refuses to write to an entry that exists.
+8. If a paused fix is resumed more than a day later, it takes a new snapshot, because the disk may have been
+   used since the first one.
 
 Known limit: the approver name is supplied by the command line tool or local dashboard. IAM controls who can call the fixer,
 but the name in the log is not independent proof.
