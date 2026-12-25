@@ -65,4 +65,7 @@ def _print_result(result: ScanResult) -> None:
     elif count == 0:
         print("No problems found.")
     else:
-        print(f"{count} {'problem' if count == 1 else 'problems'} found.")
+        high = sum(1 for finding in result.findings if finding.severity == "HIGH")
+        medium = sum(1 for finding in result.findings if finding.severity == "MEDIUM")
+        word = "problem" if count == 1 else "problems"
+        print(f"{count} {word} found ({high} high, {medium} medium).")

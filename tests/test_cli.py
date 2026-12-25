@@ -19,7 +19,7 @@ def test_prints_findings_with_high_severity_first(ec2, capsys):
     output = capsys.readouterr().out
     assert exit_code == 0
     assert output.index("HIGH") < output.index("MEDIUM")
-    assert "2 problems found" in output
+    assert "2 problems found (1 high, 1 medium)." in output
     assert "123456789012" not in output
 
 
