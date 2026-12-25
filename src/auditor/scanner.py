@@ -1,5 +1,6 @@
 """Runs every check in every region."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import boto3
@@ -67,5 +68,10 @@ def _run_checks(checks: dict, context: ScanContext, result: ScanResult) -> None:
             result.failures.append(CheckFailure(name, context.region, short_reason(error)))
             continue
         # A check can also report that it could not read one bucket or server.
-        result.findings += [item for item in items if isinstance(item, Finding)]
-        result.failures += [item for item in items if isinstance(item, CheckFailure)]
+        failures = [item for item in items if isinstance(item, CheckFailure)]
+        result.failures += failures
+        result.findings += [
+            replace(item, scope=context.region) for item in items if isinstance(item, Finding)
+        ]
+        if not failures:
+            result.completed.add((name, context.region))

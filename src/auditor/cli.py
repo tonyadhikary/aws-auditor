@@ -2,22 +2,30 @@
 
 import argparse
 import sys
+from datetime import datetime
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from auditor.errors import short_reason
-from auditor.models import Finding, ScanResult, Settings
+from auditor.models import SEVERITY_ORDER, Finding, ScanResult, Settings
 from auditor.scanner import scan
+from auditor.store import SOLVED, FindingStore
 
 DEFAULT_REGIONS = ["us-east-1", "ap-south-1"]
-SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+# These match the names in the Terraform folder.
+TABLE_NAME = "aws-auditor-findings"
+TABLE_REGION = "us-east-1"
 WASTE_CHECKS = {"unattached-disk", "idle-server"}
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Returns 0 when the scan finished, or 2 when any part of it could not."""
+    """Returns 0 when the command finished, or 2 when any part of it could not."""
     options = _parse_options(argv)
+    return _list(options) if options.command == "list" else _scan(options)
+
+
+def _scan(options: argparse.Namespace) -> int:
     regions = options.region or DEFAULT_REGIONS
     print(f"Scanning {', '.join(regions)} (read-only)...\n")
     try:
@@ -29,6 +37,35 @@ def main(argv: list[str] | None = None) -> int:
 
     _print_result(result)
     return 2 if result.failures else 0
+
+
+def _list(options: argparse.Namespace) -> int:
+    store = FindingStore(boto3.resource("dynamodb", region_name=TABLE_REGION).Table(TABLE_NAME))
+    try:
+        items = store.findings()
+        last_scan = store.last_scan()
+    except (ClientError, BotoCoreError) as error:
+        print(f"Could not read saved findings: {short_reason(error)}", file=sys.stderr)
+        return 2
+
+    if last_scan is None:
+        print("No scan has finished yet.")
+        return 0
+    for item in sorted(items, key=lambda i: SEVERITY_ORDER[i["severity"]]):
+        if options.all or item["status"] not in SOLVED:
+            print(f"{item['severity']:<7} {item['title']}")
+            print(f"        {item['resource_id']} in {item['region']}")
+            print(f"        {item['status']}, first seen {_readable(item['first_seen'])}")
+            print(f"        ID: {item['id']}\n")
+    for failure in last_scan["failures"]:
+        print(f"FAILED  {failure}")
+    count = sum(1 for item in items if item["status"] not in SOLVED)
+    print(f"{count} open. Last scan: {_readable(last_scan['started_at'])}.")
+    return 0
+
+
+def _readable(time: str) -> str:
+    return f"{datetime.fromisoformat(time):%Y-%m-%d %H:%M} UTC"
 
 
 def _parse_options(argv: list[str] | None) -> argparse.Namespace:
@@ -55,6 +92,8 @@ def _parse_options(argv: list[str] | None) -> argparse.Namespace:
         action="append",
         help="tag every resource should have; repeat for more than one (default: Project, Owner)",
     )
+    list_command = commands.add_parser("list", help="show the findings saved by the daily scan")
+    list_command.add_argument("--all", action="store_true", help="include solved findings")
     return parser.parse_args(argv)
 
 
@@ -83,7 +122,7 @@ def _print_result(result: ScanResult) -> None:
         print(f"        ID: {finding.finding_id}\n")
 
     for failure in result.failures:
-        print(f"FAILED  {failure.check} in {failure.region}: {failure.reason}")
+        print(f"FAILED  {failure}")
 
     count = len(result.findings)
     if result.failures:

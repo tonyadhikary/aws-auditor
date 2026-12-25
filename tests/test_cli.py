@@ -1,8 +1,12 @@
+from datetime import UTC, datetime
+
+import boto3
 import pytest
 from botocore.exceptions import NoCredentialsError
 
 from auditor import cli, scanner
 from auditor.models import CheckFailure, Finding, ScanResult
+from auditor.store import FindingStore
 
 ZONE = "us-east-1a"
 
@@ -110,3 +114,51 @@ def test_options_become_settings(monkeypatch):
     assert seen["settings"].max_key_age_days == 30
     assert seen["settings"].required_tags == ("Team",)
     assert seen["settings"].min_disk_age_days == 7
+
+
+@pytest.fixture
+def saved_table():
+    return boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="aws-auditor-findings",
+        KeySchema=[{"AttributeName": "id", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": "id", "AttributeType": "S"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+
+
+def test_list_shows_open_findings_and_the_last_scan(saved_table, capsys):
+    solved = Finding("open-ssh", "HIGH", "1", "us-east-1", "sgr-1", "SSH open", scope="us-east-1")
+    still_open = Finding("old-access-key", "MEDIUM", "1", "global", "bob/...ABCD", "Old key")
+    store = FindingStore(saved_table)
+    store.save(ScanResult(findings=[solved, still_open]), datetime(2026, 1, 1, tzinfo=UTC))
+    store.save(
+        ScanResult(
+            findings=[still_open],
+            failures=[CheckFailure("idle-server", "us-east-1", "AccessDenied")],
+            completed={("open-ssh", "us-east-1")},
+        ),
+        datetime(2026, 1, 2, 3, 30, tzinfo=UTC),
+    )
+
+    assert cli.main(["list"]) == 0
+    output = capsys.readouterr().out
+    assert "bob/...ABCD" in output
+    assert still_open.finding_id in output
+    assert "sgr-1" not in output
+    assert "Last scan: 2026-01-02 03:30 UTC" in output
+    assert "FAILED  idle-server in us-east-1: AccessDenied" in output
+
+    cli.main(["list", "--all"])
+    output = capsys.readouterr().out
+    assert "sgr-1" in output
+    assert "RESOLVED" in output
+
+
+def test_list_before_the_first_scan(saved_table, capsys):
+    assert cli.main(["list"]) == 0
+    assert "No scan has finished yet" in capsys.readouterr().out
+
+
+def test_list_before_deployment_explains_what_is_missing(capsys):
+    assert cli.main(["list"]) == 2
+    assert "Could not read saved findings: ResourceNotFoundException" in capsys.readouterr().err

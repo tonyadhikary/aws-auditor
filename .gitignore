@@ -17,6 +17,7 @@ crash.log
 
 # Real scan output
 /output/
+scan-result.json
 *.findings.json
 
 # Python

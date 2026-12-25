@@ -9,6 +9,8 @@ import boto3
 # Users and buckets are not tied to one region, but the AWS library still needs one to connect to.
 GLOBAL_CLIENT_REGION = "us-east-1"
 
+SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -47,6 +49,9 @@ class Finding:
     fix: str | None = None
     # Estimated US dollars wasted each month, or None when it is unknown or does not apply.
     monthly_cost: float | None = None
+    # Where the check ran: a region, or "global". A bucket has its own region, but its check
+    # runs once for the whole account. The scanner fills this in.
+    scope: str = ""
 
     @property
     def finding_id(self) -> str:
@@ -63,8 +68,13 @@ class CheckFailure:
     region: str
     reason: str
 
+    def __str__(self) -> str:
+        return f"{self.check} in {self.region}: {self.reason}"
+
 
 @dataclass
 class ScanResult:
     findings: list[Finding] = field(default_factory=list)
     failures: list[CheckFailure] = field(default_factory=list)
+    # Each (check, scope) that finished. Only these can prove that a problem is gone.
+    completed: set[tuple[str, str]] = field(default_factory=set)

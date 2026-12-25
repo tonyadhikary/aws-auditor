@@ -86,3 +86,21 @@ def test_separates_findings_from_partial_failures(monkeypatch):
 
     assert len(result.findings) == 1
     assert [failure.reason for failure in result.failures] == ["one failed"]
+
+
+def test_records_which_checks_finished_and_where(monkeypatch):
+    def partly_working_check(context):
+        return [*working_check(context), CheckFailure("partial", context.region, "one failed")]
+
+    monkeypatch.setattr(
+        scanner,
+        "REGIONAL_CHECKS",
+        {"denied": denied_check, "partial": partly_working_check, "working": working_check},
+    )
+    monkeypatch.setattr(scanner, "GLOBAL_CHECKS", {"working": working_check})
+
+    result = scanner.scan(boto3.Session(), ["us-east-1"], now=NOW)
+
+    # A check that failed, even in part, has not proved that anything is gone.
+    assert result.completed == {("working", "us-east-1"), ("working", "global")}
+    assert [finding.scope for finding in result.findings] == ["us-east-1", "us-east-1", "global"]
