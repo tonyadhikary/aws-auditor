@@ -2,13 +2,13 @@ import pytest
 from botocore.exceptions import NoCredentialsError
 
 from auditor import cli, scanner
-from auditor.models import CheckFailure, ScanResult
+from auditor.models import CheckFailure, Finding, ScanResult
 
 ZONE = "us-east-1a"
 
 
 def test_prints_findings_with_high_severity_first(ec2, capsys):
-    ec2.create_volume(AvailabilityZone=ZONE, Size=1)
+    ec2.create_volume(AvailabilityZone=ZONE, Size=100, VolumeType="gp3")
     group = ec2.create_security_group(GroupName="web", Description="test")
     ec2.authorize_security_group_ingress(
         GroupId=group["GroupId"], IpProtocol="tcp", FromPort=22, ToPort=22, CidrIp="0.0.0.0/0"
@@ -18,8 +18,9 @@ def test_prints_findings_with_high_severity_first(ec2, capsys):
 
     output = capsys.readouterr().out
     assert exit_code == 0
-    assert output.index("HIGH") < output.index("MEDIUM")
-    assert "2 problems found (1 high, 1 medium)." in output
+    assert output.index("HIGH") < output.index("MEDIUM") < output.index("LOW")
+    assert "3 problems found (1 high, 1 medium, 1 low)." in output
+    assert "Estimated waste: about $8.00 a month." in output
     assert "123456789012" not in output
 
 
@@ -70,4 +71,42 @@ def test_rejects_a_negative_disk_age():
 
 
 def test_real_checks_are_registered():
-    assert set(scanner.CHECKS) == {"unattached-disk", "open-ssh"}
+    assert set(scanner.REGIONAL_CHECKS) | set(scanner.GLOBAL_CHECKS) == {
+        "unattached-disk",
+        "open-ssh",
+        "idle-server",
+        "old-access-key",
+        "public-bucket",
+        "missing-tags",
+    }
+
+
+def test_unknown_cost_is_not_counted_as_free(monkeypatch, capsys):
+    def disk(name, cost):
+        return Finding(
+            "unattached-disk", "MEDIUM", "123456789012", "x", name, "Disk", monthly_cost=cost
+        )
+
+    result = ScanResult(findings=[disk("vol-1", 5.0), disk("vol-2", None)])
+    monkeypatch.setattr(cli, "scan", lambda *args, **kwargs: result)
+
+    cli.main(["scan"])
+
+    output = capsys.readouterr().out
+    assert "Cost: unknown" in output
+    assert "Estimated waste: at least $5.00 a month." in output
+
+
+def test_options_become_settings(monkeypatch):
+    seen = {}
+
+    def fake_scan(session, regions, settings):
+        seen["settings"] = settings
+        return ScanResult()
+
+    monkeypatch.setattr(cli, "scan", fake_scan)
+    cli.main(["scan", "--max-key-age-days", "30", "--required-tag", "Team"])
+
+    assert seen["settings"].max_key_age_days == 30
+    assert seen["settings"].required_tags == ("Team",)
+    assert seen["settings"].min_disk_age_days == 7

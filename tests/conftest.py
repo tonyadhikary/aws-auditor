@@ -4,7 +4,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from auditor.models import ScanContext
+from auditor.models import ScanContext, Settings
 
 REGION = "us-east-1"
 
@@ -30,13 +30,13 @@ def ec2():
 
 @pytest.fixture
 def make_context():
-    def make(now=None, **settings):
+    def make(now=None, region=REGION, **settings):
         return ScanContext(
             session=boto3.Session(),
             account_id="123456789012",
-            region=REGION,
+            region=region,
             now=now or datetime.now(UTC),
-            **settings,
+            settings=Settings(**settings),
         )
 
     return make

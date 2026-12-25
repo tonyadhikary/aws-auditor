@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from auditor.checks.ebs import find_unattached_disks
 
 REGION = "us-east-1"
@@ -21,6 +23,7 @@ def test_reports_an_old_unattached_disk(ec2, make_context):
     assert findings[0].region == REGION
     assert "20 GiB gp3" in findings[0].title
     assert "snapshot" in findings[0].fix.lower()
+    assert findings[0].monthly_cost == pytest.approx(1.60)  # 20 GiB at $0.08
 
 
 def test_ignores_a_new_unattached_disk(ec2, make_context):

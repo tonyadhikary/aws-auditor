@@ -6,39 +6,66 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from auditor.checks.ebs import find_unattached_disks
+from auditor.checks.ec2 import find_idle_servers
+from auditor.checks.iam import find_old_access_keys
+from auditor.checks.s3 import find_public_buckets
 from auditor.checks.security_groups import find_open_ssh
-from auditor.models import CheckFailure, ScanContext, ScanResult
+from auditor.checks.tags import find_untagged_buckets, find_untagged_ec2
+from auditor.errors import short_reason
+from auditor.models import (
+    GLOBAL_CLIENT_REGION,
+    CheckFailure,
+    Finding,
+    ScanContext,
+    ScanResult,
+    Settings,
+)
 
-CHECKS = {
+# These look at one region at a time.
+REGIONAL_CHECKS = {
     "unattached-disk": find_unattached_disks,
     "open-ssh": find_open_ssh,
+    "idle-server": find_idle_servers,
+    "missing-tags": find_untagged_ec2,
+}
+
+# Users and buckets are listed for the whole account, so these run once.
+GLOBAL_CHECKS = {
+    "old-access-key": find_old_access_keys,
+    "public-bucket": find_public_buckets,
+    "missing-tags": find_untagged_buckets,
 }
 
 
 def scan(
     session: boto3.Session,
     regions: list[str],
+    settings: Settings | None = None,
     now: datetime | None = None,
-    min_disk_age_days: int = 7,
 ) -> ScanResult:
     # This also proves the credentials work before any check runs.
-    account_id = session.client("sts").get_caller_identity()["Account"]
+    sts = session.client("sts", region_name=GLOBAL_CLIENT_REGION)
+    account_id = sts.get_caller_identity()["Account"]
+    settings = settings or Settings()
     now = now or datetime.now(UTC)
 
     result = ScanResult()
     for region in regions:
-        context = ScanContext(session, account_id, region, now, min_disk_age_days)
-        for name, check in CHECKS.items():
-            try:
-                result.findings.extend(check(context))
-            except (ClientError, BotoCoreError) as error:
-                # Record the failure and keep going, so one problem does not hide the rest.
-                result.failures.append(CheckFailure(name, region, short_reason(error)))
+        context = ScanContext(session, account_id, region, now, settings)
+        _run_checks(REGIONAL_CHECKS, context, result)
+    context = ScanContext(session, account_id, "global", now, settings)
+    _run_checks(GLOBAL_CHECKS, context, result)
     return result
 
 
-def short_reason(error: Exception) -> str:
-    """AWS error messages can contain account details, so keep only the error code."""
-    if isinstance(error, ClientError):
-        return error.response["Error"]["Code"]
-    return type(error).__name__
+def _run_checks(checks: dict, context: ScanContext, result: ScanResult) -> None:
+    for name, check in checks.items():
+        try:
+            items = check(context)
+        except (ClientError, BotoCoreError) as error:
+            # Record the failure and keep going, so one problem does not hide the rest.
+            result.failures.append(CheckFailure(name, context.region, short_reason(error)))
+            continue
+        # A check can also report that it could not read one bucket or server.
+        result.findings += [item for item in items if isinstance(item, Finding)]
+        result.failures += [item for item in items if isinstance(item, CheckFailure)]

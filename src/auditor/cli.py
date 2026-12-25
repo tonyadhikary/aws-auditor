@@ -6,11 +6,13 @@ import sys
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from auditor.models import ScanResult
-from auditor.scanner import scan, short_reason
+from auditor.errors import short_reason
+from auditor.models import Finding, ScanResult, Settings
+from auditor.scanner import scan
 
 DEFAULT_REGIONS = ["us-east-1", "ap-south-1"]
 SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+WASTE_CHECKS = {"unattached-disk", "idle-server"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     regions = options.region or DEFAULT_REGIONS
     print(f"Scanning {', '.join(regions)} (read-only)...\n")
     try:
-        result = scan(boto3.Session(), regions, min_disk_age_days=options.min_disk_age_days)
+        result = scan(boto3.Session(), regions, settings=_settings(options))
     except (ClientError, BotoCoreError) as error:
         print(f"Could not log in to AWS: {short_reason(error)}", file=sys.stderr)
         print("Check your login with: aws sts get-caller-identity", file=sys.stderr)
@@ -37,9 +39,31 @@ def _parse_options(argv: list[str] | None) -> argparse.Namespace:
         "--region", action="append", help="region to scan; repeat for more than one"
     )
     scan_command.add_argument(
-        "--min-disk-age-days", type=_zero_or_more, default=7, help="default: %(default)s"
+        "--min-disk-age-days",
+        type=_zero_or_more,
+        default=Settings.min_disk_age_days,
+        help="report unattached disks at least this old (default: %(default)s)",
+    )
+    scan_command.add_argument(
+        "--max-key-age-days",
+        type=_zero_or_more,
+        default=Settings.max_key_age_days,
+        help="report access keys older than this (default: %(default)s)",
+    )
+    scan_command.add_argument(
+        "--required-tag",
+        action="append",
+        help="tag every resource should have; repeat for more than one (default: Project, Owner)",
     )
     return parser.parse_args(argv)
+
+
+def _settings(options: argparse.Namespace) -> Settings:
+    return Settings(
+        min_disk_age_days=options.min_disk_age_days,
+        max_key_age_days=options.max_key_age_days,
+        required_tags=tuple(options.required_tag or Settings.required_tags),
+    )
 
 
 def _zero_or_more(text: str) -> int:
@@ -53,6 +77,8 @@ def _print_result(result: ScanResult) -> None:
     for finding in sorted(result.findings, key=lambda f: SEVERITY_ORDER[f.severity]):
         print(f"{finding.severity:<7} {finding.title}")
         print(f"        {finding.resource_id} in {finding.region}")
+        if finding.check in WASTE_CHECKS:
+            print(f"        Cost: {_describe_cost(finding)}")
         print(f"        Fix: {finding.fix or 'review by hand'}")
         print(f"        ID: {finding.finding_id}\n")
 
@@ -67,5 +93,22 @@ def _print_result(result: ScanResult) -> None:
     else:
         high = sum(1 for finding in result.findings if finding.severity == "HIGH")
         medium = sum(1 for finding in result.findings if finding.severity == "MEDIUM")
+        low = sum(1 for finding in result.findings if finding.severity == "LOW")
         word = "problem" if count == 1 else "problems"
-        print(f"{count} {word} found ({high} high, {medium} medium).")
+        print(f"{count} {word} found ({high} high, {medium} medium, {low} low).")
+    _print_total_waste(result.findings)
+
+
+def _describe_cost(finding: Finding) -> str:
+    if finding.monthly_cost is None:
+        return "unknown"
+    return f"about ${finding.monthly_cost:.2f} a month"
+
+
+def _print_total_waste(findings: list[Finding]) -> None:
+    costs = [finding.monthly_cost for finding in findings if finding.check in WASTE_CHECKS]
+    known = [cost for cost in costs if cost is not None]
+    if known:
+        # If any cost is unknown, the real total is higher than what we can add up.
+        about = "about" if len(known) == len(costs) else "at least"
+        print(f"Estimated waste: {about} ${sum(known):.2f} a month.")

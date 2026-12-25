@@ -6,6 +6,21 @@ from datetime import datetime
 
 import boto3
 
+# Users and buckets are not tied to one region, but the AWS library still needs one to connect to.
+GLOBAL_CLIENT_REGION = "us-east-1"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The limits that decide what counts as a problem."""
+
+    min_disk_age_days: int = 7
+    max_key_age_days: int = 90
+    idle_days: int = 7
+    idle_cpu_percent: float = 5
+    idle_network_mb: float = 5  # per day, in and out together
+    required_tags: tuple[str, ...] = ("Project", "Owner")
+
 
 @dataclass(frozen=True)
 class ScanContext:
@@ -15,7 +30,7 @@ class ScanContext:
     account_id: str
     region: str
     now: datetime
-    min_disk_age_days: int = 7
+    settings: Settings = Settings()
 
 
 @dataclass(frozen=True)
@@ -30,6 +45,8 @@ class Finding:
     title: str
     # The suggested change, or None when the auditor should only report the problem.
     fix: str | None = None
+    # Estimated US dollars wasted each month, or None when it is unknown or does not apply.
+    monthly_cost: float | None = None
 
     @property
     def finding_id(self) -> str:
