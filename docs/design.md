@@ -86,7 +86,7 @@ One React frontend (Vite and TypeScript), used in two ways:
 
 | | Local dashboard | Public demo |
 |---|---|---|
-| Opened with | `auditor dashboard` | A GitHub Pages link |
+| Opened with | `auditor dashboard` | A GitHub Pages link (not published yet; the README has screenshots) |
 | Data | Real findings from DynamoDB | Made-up sample data, clearly labelled |
 | Approve button | Calls the fixer after confirmation | Simulated, changes nothing |
 | Cost | Free | Free on a public repository |
@@ -155,7 +155,7 @@ but the name in the log is not independent proof.
 | 2. All checks | All six checks work with severity and estimated waste |
 | 3. Runs on AWS | Budget alert, daily scan, saved findings and Discord alerts work from Terraform |
 | 4. Approved fixes | Both fixes work on demo resources, with logs |
-| 5. Dashboard | Local dashboard works on real findings, and the public demo is live with sample data |
+| 5. Dashboard | Local dashboard works on real findings, and the public demo is built with sample data, with screenshots in the README until it is published |
 | 6. Finish | GitHub Actions, README, architecture diagram, measured results and demo recording |
 
 Phases 1 to 4 target three weeks. The dashboard adds about one more, then phase 6 finishes the project.

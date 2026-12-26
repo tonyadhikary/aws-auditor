@@ -1,11 +1,8 @@
 name: Publish the demo dashboard
 
 # Publishes made-up sample data only. This workflow has no access to AWS.
-on:
-  push:
-    branches: [main]
-    paths: ["dashboard/**", ".github/workflows/demo.yml"]
-  workflow_dispatch:
+# It runs only when started by hand. First set Settings > Pages > Source to "GitHub Actions".
+on: workflow_dispatch
 
 permissions:
   contents: read
