@@ -1,6 +1,6 @@
 # AWS cost and security auditor: design
 
-Status: draft. Date: 2026-12-25.
+Status: built. Date: 2026-12-25. Not built yet: publishing the demo, and deploying from GitHub Actions.
 
 ## Why
 AWS accounts collect forgotten resources and risky settings. This tool finds them daily, and fixes the
@@ -156,7 +156,7 @@ but the name in the log is not independent proof.
 | 3. Runs on AWS | Budget alert, daily scan, saved findings and Discord alerts work from Terraform |
 | 4. Approved fixes | Both fixes work on demo resources, with logs |
 | 5. Dashboard | Local dashboard works on real findings, and the public demo is built with sample data, with screenshots in the README until it is published |
-| 6. Finish | GitHub Actions, README, architecture diagram, measured results and demo recording |
+| 6. Finish | GitHub Actions tests, README, architecture diagram, measured results and demo recording |
 
 Phases 1 to 4 target three weeks. The dashboard adds about one more, then phase 6 finishes the project.
 
