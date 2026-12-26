@@ -7,8 +7,7 @@ simple ones after a person approves.
 
 ![Recording: open the dashboard, review the fix for an unused disk, approve it, and see each step in the fix history](docs/images/demo.gif)
 
-*Recorded with made-up sample data and a simulated fix. The real dashboard runs only on your own computer.*
-([Still picture](docs/images/dashboard.png))
+*Demo with sample data. The real dashboard runs locally.*
 
 ## What it finds
 
